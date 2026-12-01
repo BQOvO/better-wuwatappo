@@ -136,11 +136,32 @@ def spawn_engine():
     except Exception as e:
         log("拉起引擎失败: " + repr(e))
 
+def check_install_intact():
+    """自检：文件是不是还齐全。
+    这个文件夹故意放在 Tappo 的安装目录里（用户要求别到处散落），代价是
+    官方更新如果清空安装目录，本工具会被一起删掉。跑起来第一件事就点一遍
+    自己的关键文件，缺了写日志 + 弹一次提醒，别让人以为功能自己坏了。"""
+    need = ["tappo_watch.py", "tappo_cdp.py"]
+    missing = [n for n in need if not os.path.exists(os.path.join(HERE, n))]
+    if not missing:
+        return True
+    msg = ("宝箱助手文件缺失: " + ", ".join(missing) +
+           "\n\n很可能是 WuwaTappo 更新时清空了安装目录。"
+           "\n把「宝箱助手」文件夹重新放回 D:\\WuwaTappo\\ 下即可恢复。")
+    log("!! 宝箱助手文件缺失: " + ", ".join(missing) + "（可能被 Tappo 更新清掉了）")
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, msg, "WuwaTappo 宝箱助手", 0x30)
+    except Exception:
+        pass
+    return False
+
 def main():
     lock = acquire_lock()
     if lock is None:
         log("监督员已在跑（端口 9224 被占），本次退出")
         return
+    check_install_intact()
     # 清掉上一次「停止引擎」留下的标记：监督员启动 = 新一次会话。
     # 开机时由计划任务拉起，不该被几天前那个标记永久挡住。
     # （用户真想停，就再点一次 停止引擎，它会重新写标记并把我们杀掉。）

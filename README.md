@@ -74,7 +74,7 @@ Set-ItemProperty -Path $k -Name 'AdditionalBrowserArguments' -Value '--remote-de
 用**管理员** PowerShell 跑这一段（把路径换成你放文件的地方）：
 
 ```powershell
-$dir   = "D:\WuwaTappo注入器"
+$dir   = "D:\WuwaTappo\宝箱助手"
 $pyw   = "C:\Python314\pythonw.exe"
 $watch = "$dir\tappo_watch.py"
 

@@ -854,72 +854,73 @@ PANEL_SYNC_JS = r"""
   try {
     let W = window.__WUT_PANEL__;
     // 版本号对不上 = 页面里留着旧引擎的闭包（build/render 都是老代码），整个换掉
-    if (W && W.ver !== 'kb2') W = null;
+    // native3：改用 Tappo 原生 setting-item / setting-switch 骨架
+    if (W && W.ver !== 'native3') W = null;
     if (!W) {
-      W = window.__WUT_PANEL__ = {ver: 'kb2', cmds: [], beat: 0, busy: false};
+      W = window.__WUT_PANEL__ = {ver: 'native3', cmds: [], beat: 0, busy: false};
       W.push = function (c) { W.cmds.push(c); };
       W.build = function () {
         const css = `
-          #wut-sec{margin:14px 0 4px;padding-top:12px;border-top:1px solid rgba(142,94,67,.28)}
-          #wut-sec .wut-h{font-size:15px;font-weight:600;color:#8e5e43;letter-spacing:.5px}
-          #wut-sec .wut-st{font-size:12px;color:#8e7b6a;margin:3px 0 10px}
-          #wut-sec .wut-row{display:flex;align-items:center;justify-content:space-between;padding:7px 0}
-          #wut-sec .wut-t{font-size:13px;color:#5c4a3d}
-          #wut-sec .wut-s{font-size:11px;color:#a08b7a;margin-top:1px}
-          #wut-sec .wut-sw{position:relative;width:40px;height:22px;flex:0 0 auto}
-          #wut-sec .wut-sw input{display:none}
-          #wut-sec .wut-sw span{position:absolute;inset:0;background:#cbb9a6;border-radius:11px;
-            transition:background .18s;cursor:pointer}
-          #wut-sec .wut-sw span::after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;
-            border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .18s}
-          #wut-sec .wut-sw input:checked+span{background:#4a9d6f}
-          #wut-sec .wut-sw input:checked+span::after{left:20px}
-          #wut-sec .wut-sw.off span{background:#d8c9b8;cursor:default}
-          #wut-sec .wut-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-          #wut-sec .wut-b{font-size:12px;color:#6b564a;background:rgba(142,94,67,.10);border:1px solid rgba(142,94,67,.35);
-            border-radius:6px;padding:4px 12px;cursor:pointer}
-          #wut-sec .wut-b:hover{background:rgba(142,94,67,.18)}
-          #wut-sec .wut-b.on{background:#4a9d6f;color:#fff;border-color:#4a9d6f}
-          #wut-sec .wut-b.warn{border-color:#c96a5a;color:#a84a3d}
-          #wut-sec .wut-rate{display:flex;gap:6px;align-items:center}
+          /* 只保留原生 class 覆盖不到的那一点点；外观全部交给 Tappo 自己的 CSS：
+             setting-item / setting-label / setting-title / setting-sub /
+             setting-content / setting-switch / setting-slider / setting-btn
+             这样字体、配色、间距、开关动画都跟亲生的没区别。 */
+          #wut-sec{margin:0}
+          #wut-sec .setting-item{margin-bottom:10px}
+          /* 多选一按钮的选中态：原生没有这个概念，只加这一条 */
+          #wut-sec .setting-btn.on{background:#E7B77C;color:#fff;border-color:#C88865}
+          #wut-sec .setting-btn.on:hover{background:#DCA96D}
+          /* 停止引擎用警告色，跟别的按钮区分开 */
+          #wut-sec .setting-btn.warn{color:#B4483A;border-color:#D9A097}
+          #wut-sec .setting-btn.warn:hover{background:#F7E3DE}
+          /* 引擎离线：整块降透明度，别让人以为还活着 */
+          #wut-sec.offline{opacity:.55}
+          /* 状态行：借用 setting-sub 的字号，只加一点间距 */
+          #wut-sec .wut-state{margin:0 0 12px}
         `;
         let st = document.getElementById('wut-style');
         if (!st) { st = document.createElement('style'); st.id = 'wut-style'; st.textContent = css; }
         const el = document.createElement('div'); el.id = 'wut-sec';
+        el.dataset.wutVer = W.ver;      // 版本标记：render 靠它判断要不要重建
+        // 复刻 Tappo 原生的设置项骨架，让它的 CSS 直接生效
+        const item = (title, sub, control) =>
+          `<div class="setting-item"><div class="setting-label">` +
+          `<div class="setting-title">${title}</div>` +
+          (sub ? `<div class="setting-sub">${sub}</div>` : '') +
+          `</div><div class="setting-content">${control}</div></div>`;
+        const sw = (id) =>
+          `<label class="setting-switch"><input type="checkbox" id="${id}">` +
+          `<span class="setting-slider"></span></label>`;
+        const btns = (attr, list) => list.map(v =>
+          `<button type="button" class="setting-btn" data-${attr}="${v}">${v}</button>`).join('');
         el.innerHTML = `
-          <div class="wut-h">宝箱助手 <span style="font-weight:400;font-size:11px;color:#a08b7a">CDP 注入引擎</span></div>
-          <div class="wut-st" id="wut-state">正在连接后台引擎…</div>
-          <div class="wut-row"><div><div class="wut-t">自动开箱</div><div class="wut-s">宝箱出现约 2 秒后自动点掉，每次消耗 1000 余额</div></div>
-            <label class="wut-sw"><input type="checkbox" id="wut-claim"><span></span></label></div>
-          <div class="wut-row"><div><div class="wut-t">挂机刷点击</div><div class="wut-s">后台攒余额，不动真鼠标</div></div>
-            <label class="wut-sw"><input type="checkbox" id="wut-farm"><span></span></label></div>
-          <div class="wut-row"><div><div class="wut-t">桌宠状态牌</div><div class="wut-s">在桌宠页面左上角挂只读状态</div></div>
-            <label class="wut-sw"><input type="checkbox" id="wut-hud"><span></span></label></div>
-          <div class="wut-row"><div><div class="wut-t">按键气泡</div><div class="wut-s">敲键盘时猫头顶冒小键帽，全局监听不挑窗口</div></div>
-            <label class="wut-sw"><input type="checkbox" id="wut-kb"><span></span></label></div>
-          <div class="wut-row"><div><div class="wut-t">键帽大小</div><div class="wut-s">上屏约 30 / 36 / 42 px</div></div>
-            <div class="wut-rate">
-              <button class="wut-b" data-kbsize="s">小</button>
-              <button class="wut-b" data-kbsize="m">中</button>
-              <button class="wut-b" data-kbsize="l">大</button>
-            </div></div>
-          <div class="wut-row"><div><div class="wut-t">鼠标左右键也冒</div><div class="wut-s">键帽里画只小鼠标，左/右键半压深，不会跟字母 L R 混</div></div>
-            <label class="wut-sw"><input type="checkbox" id="wut-kbmouse"><span></span></label></div>
-          <div class="wut-row"><div><div class="wut-t">刷点击速率</div><div class="wut-s">每分钟点击次数（带随机抖动）</div></div>
-            <div class="wut-rate">
-              <button class="wut-b" data-rate="20">20</button>
-              <button class="wut-b" data-rate="40">40</button>
-              <button class="wut-b" data-rate="60">60</button>
-              <button class="wut-b" data-rate="120">120</button>
-            </div></div>
-          <div class="wut-row"><div><div class="wut-t">开机隐藏桌宠</div><div class="wut-s" id="wut-hidestart-s">引擎启动后自动把猫藏起来</div></div>
-            <label class="wut-sw"><input type="checkbox" id="wut-hidestart"><span></span></label></div>
-          <div class="wut-btns">
-            <button class="wut-b" id="wut-now">立即开箱</button>
-            <button class="wut-b" id="wut-kbdemo">试一下按键气泡</button>
-            <button class="wut-b" id="wut-hidetoggle">藏起 / 叫回桌宠</button>
-            <button class="wut-b warn" id="wut-stop">停止引擎</button>
-          </div>`;
+          <div class="setting-item setting-group-heading">
+            <div class="setting-label"><div class="setting-title">宝箱助手</div></div>
+          </div>
+          ${item('自动开箱', '宝箱出现约 2 秒后自动点掉，每次消耗 1000 余额', sw('wut-claim'))}
+          ${item('挂机刷点击', '后台攒余额，不动真鼠标', sw('wut-farm'))}
+          ${item('桌宠状态牌', '在桌宠页面左上角挂只读状态', sw('wut-hud'))}
+          ${item('按键气泡', '敲键盘时猫头顶冒小键帽，全局监听不挑窗口', sw('wut-kb'))}
+          ${item('键帽大小', '上屏约 30 / 36 / 42 px',
+                 `<button type="button" class="setting-btn" data-kbsize="s">小</button>` +
+                 `<button type="button" class="setting-btn" data-kbsize="m">中</button>` +
+                 `<button type="button" class="setting-btn" data-kbsize="l">大</button>`)}
+          ${item('鼠标左右键也冒', '键帽里画只小鼠标，左/右键半压深，不会跟字母 L R 混',
+                 sw('wut-kbmouse'))}
+          ${item('刷点击速率', '每分钟点击次数（带随机抖动）', btns('rate', [20, 40, 60, 120]))}
+          ${item('开机隐藏桌宠', '引擎启动后自动把猫藏起来，按 F9 随时叫回来',
+                 sw('wut-hidestart'))}
+          <div class="setting-item"><div class="setting-label">` +
+          `<div class="setting-title">引擎状态</div>` +
+          `<div class="setting-sub wut-state" id="wut-state">正在连接后台引擎…</div>` +
+          `</div></div>
+          <div class="setting-item"><div class="setting-label"></div>` +
+          `<div class="setting-content">` +
+          `<button type="button" class="setting-btn" id="wut-now">立即开箱</button>` +
+          `<button type="button" class="setting-btn" id="wut-kbdemo">试一下按键气泡</button>` +
+          `<button type="button" class="setting-btn" id="wut-hidetoggle">藏起 / 叫回桌宠</button>` +
+          `<button type="button" class="setting-btn warn" id="wut-stop">停止引擎</button>` +
+          `</div></div>`;
         const bind = (id, cmd) => {
           const b = el.querySelector('#' + id);
           b.addEventListener('change', () => W.push({cmd: cmd, value: b.checked}));
@@ -927,10 +928,10 @@ PANEL_SYNC_JS = r"""
         bind('wut-claim', 'claim'); bind('wut-farm', 'farm'); bind('wut-hud', 'hud');
         bind('wut-kb', 'keybubble'); bind('wut-kbmouse', 'kbmouse');
         bind('wut-hidestart', 'hidestart');
-        el.querySelectorAll('.wut-b[data-rate]').forEach(b => b.addEventListener('click', () => {
+        el.querySelectorAll('.setting-btn[data-rate]').forEach(b => b.addEventListener('click', () => {
           W.push({cmd: 'rate', value: parseInt(b.dataset.rate, 10)});
         }));
-        el.querySelectorAll('.wut-b[data-kbsize]').forEach(b => b.addEventListener('click', () => {
+        el.querySelectorAll('.setting-btn[data-kbsize]').forEach(b => b.addEventListener('click', () => {
           W.push({cmd: 'kbsize', value: b.dataset.kbsize});
         }));
         el.querySelector('#wut-kbdemo').addEventListener('click', () => W.push({cmd: 'kbdemo'}));
@@ -948,7 +949,8 @@ PANEL_SYNC_JS = r"""
             if (Date.now() - W.beat > 8000) {
               const s = document.getElementById('wut-state');
               if (s) s.textContent = '后台引擎已断开（等待重连…）';
-              document.querySelectorAll('#wut-sec .wut-sw').forEach(function (x) { x.classList.add('off'); });
+              const sec = document.getElementById('wut-sec');
+              if (sec) sec.classList.add('offline');
             }
           }, 3000);
         }
@@ -956,8 +958,10 @@ PANEL_SYNC_JS = r"""
       };
       W.render = function (s) {
         let el = document.getElementById('wut-sec');
-        // 页面里的老区块（旧版引擎建的）不会带新行 —— 发现缺控件就拆了重建
-        if (el && !el.querySelector('#wut-kb')) { el.remove(); el = null; }
+        // 页面里的老区块必须是「这一版」建的。只查某个控件在不在不够用 ——
+        // 上一版（kb2）也有 #wut-kb，于是老骨架被当成新的留下来，
+        // 用户看到的仍是旧样式。所以打版本标记，对不上就整块拆掉重建。
+        if (el && el.dataset.wutVer !== W.ver) { el.remove(); el = null; }
         if (!el) {
           if (!W.build()) return;
           el = document.getElementById('wut-sec');
@@ -965,19 +969,20 @@ PANEL_SYNC_JS = r"""
         }
         const stl = el.querySelector('#wut-state');
         if (stl) stl.textContent = s.text;
+        el.classList.toggle('offline', !!s.offline);
         const set = (id, on) => {
           const b = el.querySelector('#' + id);
-          if (b) { b.checked = !!on; b.parentElement.classList.toggle('off', s.offline); }
+          if (b) b.checked = !!on;
         };
         set('wut-claim', s.claim); set('wut-farm', s.farm); set('wut-hud', s.hud);
         set('wut-kb', s.keybubble); set('wut-kbmouse', s.kbmouse);
         set('wut-hidestart', s.hidestart);
         const hk = el.querySelector('#wut-hidestart-s');
         if (hk) hk.textContent = '引擎启动后自动把猫藏起来，按 ' + (s.hidekey || 'F9') + ' 随时叫回来';
-        el.querySelectorAll('.wut-b[data-rate]').forEach(b => {
+        el.querySelectorAll('.setting-btn[data-rate]').forEach(b => {
           b.classList.toggle('on', parseInt(b.dataset.rate, 10) === s.rate);
         });
-        el.querySelectorAll('.wut-b[data-kbsize]').forEach(b => {
+        el.querySelectorAll('.setting-btn[data-kbsize]').forEach(b => {
           b.classList.toggle('on', b.dataset.kbsize === (s.kbsize || 'm'));
         });
       };
