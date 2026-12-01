@@ -65,7 +65,9 @@ Set-ItemProperty -Path $k -Name 'AdditionalBrowserArguments' -Value '--remote-de
 
 ### 2. 放好文件
 
-把整个文件夹放到任意位置（路径里带中文也没关系，脚本都按自身位置找文件）。
+整个文件夹放到哪都行（脚本都按自身位置找文件，路径带中文也没关系）。
+
+默认位置是 `D:\betterwuwatappo`，注意**别放进 `D:\WuwaTappo` 里面**——那是 Tappo 的安装目录，官方更新时可能被清空连带删掉。
 
 ### 3. 装成开机自启（推荐，一次搞定）
 
@@ -74,7 +76,7 @@ Set-ItemProperty -Path $k -Name 'AdditionalBrowserArguments' -Value '--remote-de
 用**管理员** PowerShell 跑这一段（把路径换成你放文件的地方）：
 
 ```powershell
-$dir   = "D:\WuwaTappo\宝箱助手"
+$dir   = "D:\betterwuwatappo"
 $pyw   = "C:\Python314\pythonw.exe"
 $watch = "$dir\tappo_watch.py"
 
