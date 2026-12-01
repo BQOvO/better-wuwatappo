@@ -35,17 +35,22 @@ WATCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tappo_watch.
 
 def load_cfg(cfg):
     try:
-        with open(CONFIG_PATH, encoding="utf-8") as f:
+        # encoding="utf-8-sig"：顺手吃掉 BOM。编辑器/PowerShell 存出来的
+        # JSON 常带 \ufeff，纯 utf-8 读会让 json.load 直接抛异常，
+        # 而异常被下面 except 吞掉 → 整份配置静默失效、全用默认值。
+        with open(CONFIG_PATH, encoding="utf-8-sig") as f:
             data = json.load(f)
-        for k in ("claim", "farm", "hud", "keybubble", "kbmouse"):
+        for k in ("claim", "farm", "hud", "keybubble", "kbmouse", "hidestart"):
             if k in data:
                 cfg[k] = bool(data[k])
         if data.get("rate"):
             cfg["rate"] = min(120.0, max(5.0, float(data["rate"])))
         if data.get("kbsize") in ("s", "m", "l"):
             cfg["kbsize"] = data["kbsize"]
-    except Exception:
-        pass
+        if data.get("hidekey"):
+            cfg["hidekey"] = str(data["hidekey"]).strip() or "F9"
+    except Exception as e:
+        log("读取配置失败（用默认值）: " + repr(e))
     return cfg
 
 def save_cfg(cfg):
@@ -53,7 +58,8 @@ def save_cfg(cfg):
         os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
             json.dump({k: cfg[k] for k in ("claim", "farm", "hud", "rate",
-                                           "keybubble", "kbsize", "kbmouse")},
+                                           "keybubble", "kbsize", "kbmouse",
+                                           "hidestart")},
                       f, ensure_ascii=False)
     except Exception:
         pass
@@ -269,6 +275,37 @@ def _shift_map():
 VK_LABEL = _vk_map()
 SHIFT_LABEL = _shift_map()
 POLL_VKS = tuple(sorted(set(VK_LABEL) | {_MOUSE_L, _MOUSE_R}))
+
+# ---------- 隐藏 / 显示桌宠 ----------
+# Tappo 的隐藏是它自己在主窗口里处理全局快捷键（默认 F9）切 display，
+# 网页层里没有暴露接口，所以这里只能「读状态 + 按一下快捷键」闭环：
+# 先查 .pet-dock 的 display，确实需要变才发 F9，避免切反。
+# 快捷键可配：Tappo 里改过键的话，把 hidekey 写进 config.json。
+_VK_BY_NAME = {
+    "F1": 0x70, "F2": 0x71, "F3": 0x72, "F4": 0x73, "F5": 0x74, "F6": 0x75,
+    "F7": 0x76, "F8": 0x77, "F9": 0x78, "F10": 0x79, "F11": 0x7A, "F12": 0x7B,
+    "F13": 0x7C, "F14": 0x7D, "F15": 0x7E, "F16": 0x7F,
+    "PAUSE": 0x13, "SCROLLLOCK": 0x91, "INSERT": 0x2D, "HOME": 0x24,
+}
+
+def hide_vk(name):
+    """把 'F9' 这种键名换成虚拟键码；认不出来就退回 F9。"""
+    key = str(name or "").strip().upper().replace(" ", "")
+    return _VK_BY_NAME.get(key, 0x78)
+
+def send_hotkey(vk):
+    """发一次按键（按下+抬起）。Tappo 的全局快捷键不要求前台焦点。"""
+    try:
+        u = ctypes.windll.user32
+        u.keybd_event(vk, 0, 0, 0)
+        time.sleep(0.04)
+        u.keybd_event(vk, 0, 2, 0)
+        return True
+    except Exception:
+        return False
+
+PET_DISPLAY_JS = ("(function(){var d=document.querySelector('.pet-dock');"
+                  "return d ? getComputedStyle(d).display : 'missing';})()")
 
 _win_cache = []
 
@@ -875,9 +912,12 @@ PANEL_SYNC_JS = r"""
               <button class="wut-b" data-rate="60">60</button>
               <button class="wut-b" data-rate="120">120</button>
             </div></div>
+          <div class="wut-row"><div><div class="wut-t">开机隐藏桌宠</div><div class="wut-s" id="wut-hidestart-s">引擎启动后自动把猫藏起来</div></div>
+            <label class="wut-sw"><input type="checkbox" id="wut-hidestart"><span></span></label></div>
           <div class="wut-btns">
             <button class="wut-b" id="wut-now">立即开箱</button>
             <button class="wut-b" id="wut-kbdemo">试一下按键气泡</button>
+            <button class="wut-b" id="wut-hidetoggle">藏起 / 叫回桌宠</button>
             <button class="wut-b warn" id="wut-stop">停止引擎</button>
           </div>`;
         const bind = (id, cmd) => {
@@ -886,6 +926,7 @@ PANEL_SYNC_JS = r"""
         };
         bind('wut-claim', 'claim'); bind('wut-farm', 'farm'); bind('wut-hud', 'hud');
         bind('wut-kb', 'keybubble'); bind('wut-kbmouse', 'kbmouse');
+        bind('wut-hidestart', 'hidestart');
         el.querySelectorAll('.wut-b[data-rate]').forEach(b => b.addEventListener('click', () => {
           W.push({cmd: 'rate', value: parseInt(b.dataset.rate, 10)});
         }));
@@ -894,6 +935,7 @@ PANEL_SYNC_JS = r"""
         }));
         el.querySelector('#wut-kbdemo').addEventListener('click', () => W.push({cmd: 'kbdemo'}));
         el.querySelector('#wut-now').addEventListener('click', () => W.push({cmd: 'claim_now'}));
+        el.querySelector('#wut-hidetoggle').addEventListener('click', () => W.push({cmd: 'pettoggle'}));
         el.querySelector('#wut-stop').addEventListener('click', () => W.push({cmd: 'stop'}));
         const container = document.querySelector('.settings-module .panel-content');
         if (!container) return false;
@@ -929,6 +971,9 @@ PANEL_SYNC_JS = r"""
         };
         set('wut-claim', s.claim); set('wut-farm', s.farm); set('wut-hud', s.hud);
         set('wut-kb', s.keybubble); set('wut-kbmouse', s.kbmouse);
+        set('wut-hidestart', s.hidestart);
+        const hk = el.querySelector('#wut-hidestart-s');
+        if (hk) hk.textContent = '引擎启动后自动把猫藏起来，按 ' + (s.hidekey || 'F9') + ' 随时叫回来';
         el.querySelectorAll('.wut-b[data-rate]').forEach(b => {
           b.classList.toggle('on', parseInt(b.dataset.rate, 10) === s.rate);
         });
@@ -1069,14 +1114,17 @@ async def run(claim=True, farm=True, rate=40.0, min_balance=1000, hud=False,
     t = Tappo()
     # 热配置：面板 UI 可随时改；config.json 持久化，CLI 显式参数优先并写回
     cfg = {"claim": claim, "farm": farm, "hud": hud, "rate": float(rate),
-           "keybubble": True, "kbsize": "m", "kbmouse": True}
+           "keybubble": True, "kbsize": "m", "kbmouse": True,
+           "hidestart": False,      # 开机后自动隐藏桌宠
+           "hidekey": "F9"}         # Tappo 里配的「隐藏桌宠」快捷键
     load_cfg(cfg)
     if overrides:
         cfg.update(overrides)
         save_cfg(cfg)
-    log("配置: 开箱{} 刷点击{}({:.0f}/分) 状态牌{} 按键气泡{}({})".format(
+    log("配置: 开箱{} 刷点击{}({:.0f}/分) 状态牌{} 按键气泡{}({}) 开机隐藏桌宠{}({})".format(
         "开" if cfg["claim"] else "关", "开" if cfg["farm"] else "关", cfg["rate"],
-        "开" if cfg["hud"] else "关", "开" if cfg["keybubble"] else "关", cfg["kbsize"]))
+        "开" if cfg["hud"] else "关", "开" if cfg["keybubble"] else "关", cfg["kbsize"],
+        "开" if cfg["hidestart"] else "关", cfg["hidekey"]))
     _clear_stop_flag()  # 引擎活过来了，之前的“主动停止”作废
     await t.connect()
     log(f"已连接桌宠主页面: {t.page['url']}")
@@ -1090,6 +1138,51 @@ async def run(claim=True, farm=True, rate=40.0, min_balance=1000, hud=False,
         log("已连接功能面板页（宝箱助手设置已注入）")
     else:
         log("面板页暂未找到，设置界面将在面板出现后自动注入")
+
+    # ---- 隐藏 / 显示桌宠 ----
+    async def pet_display():
+        """读 .pet-dock 的 display；读不到返回 None"""
+        try:
+            v = t._val(await t.eval(PET_DISPLAY_JS))
+            return v if isinstance(v, str) else None
+        except Exception:
+            return None
+
+    async def set_pet_hidden(want_hidden, why=""):
+        """把桌宠切到指定可见状态。已经对就什么都不做，避免切反。
+        want_hidden=True → 隐藏；False → 显示。"""
+        cur = await pet_display()
+        if cur is None:
+            log("切换桌宠显示失败：读不到 .pet-dock")
+            return False
+        hidden = (cur == "none")
+        if hidden == want_hidden:
+            return True                      # 已经是目标状态，别多按一次
+        vk = hide_vk(cfg.get("hidekey", "F9"))
+        send_hotkey(vk)
+        # 等它自己切完再复查一次
+        for _ in range(10):
+            await asyncio.sleep(0.08)
+            now = await pet_display()
+            if now is not None and (now == "none") == want_hidden:
+                log("桌宠已{}（按 {}）{}".format("隐藏" if want_hidden else "显示",
+                                               cfg.get("hidekey", "F9"), why))
+                return True
+        log("桌宠{}没成功（按了 {} 但状态没变）".format("隐藏" if want_hidden else "显示",
+                                                    cfg.get("hidekey", "F9")))
+        return False
+
+    # 开机自动隐藏：Tappo 刚起来时页面还没完全就绪，给它一点时间再动手。
+    if cfg["hidestart"]:
+        async def hide_on_start():
+            for attempt in range(20):        # 最多等 20×0.5s = 10s
+                await asyncio.sleep(0.5)
+                st_now = await pet_display()
+                if st_now not in (None, "missing"):
+                    break
+            await asyncio.sleep(0.4)         # 再等一帧，等 Vue 把 dock 挂稳
+            await set_pet_hidden(True, "（开机自动隐藏）")
+        asyncio.create_task(hide_on_start())
 
     # 气泡必须能被画出来：App 把窗口裁成只剩猫那一块，头顶全是窗口外。
     # 先建好（kb_setup 里要用），再起后台线程。
@@ -1273,6 +1366,12 @@ async def run(claim=True, farm=True, rate=40.0, min_balance=1000, hud=False,
             elif k == "kbdemo":
                 cfg["_demo"] = True
                 log("面板: 试一下按键气泡")
+            elif k == "hidestart" and "value" in c:
+                cfg["hidestart"] = bool(c["value"])
+                log("面板: 开机隐藏桌宠 -> " + ("开" if cfg["hidestart"] else "关")); changed = True
+            elif k == "pettoggle":
+                cfg["_pettoggle"] = True
+                log("面板: 藏起 / 叫回桌宠")
             elif k == "claim_now":
                 cfg["_force"] = time.monotonic()
                 log("面板: 请求立即开箱")
@@ -1285,10 +1384,13 @@ async def run(claim=True, farm=True, rate=40.0, min_balance=1000, hud=False,
 
     def panel_state(bal=0, claimed=0):
         txt = (f"引擎在线 · 余额 {bal:,} · 已刷 {farm_count[0]} · 已开 {claimed} 箱"
-               + ("" if cfg["farm"] else " · 刷点击已暂停"))
+               + ("" if cfg["farm"] else " · 刷点击已暂停")
+               + ("" if not cfg["hidestart"] else " · 启动即隐藏桌宠"))
         return {"text": txt, "claim": cfg["claim"], "farm": cfg["farm"], "hud": cfg["hud"],
                 "rate": int(cfg["rate"]), "keybubble": cfg["keybubble"],
-                "kbsize": cfg["kbsize"], "kbmouse": cfg["kbmouse"], "offline": False}
+                "kbsize": cfg["kbsize"], "kbmouse": cfg["kbmouse"],
+                "hidestart": cfg["hidestart"], "hidekey": cfg.get("hidekey", "F9"),
+                "offline": False}
 
     hb = {"loop": time.monotonic(), "farm": time.monotonic(), "kb": time.monotonic()}  # 心跳：看门狗判卡死用
 
@@ -1369,6 +1471,14 @@ async def run(claim=True, farm=True, rate=40.0, min_balance=1000, hud=False,
             except Exception as e:
                 if conn_state[0] != repr(e):
                     log("按键气泡配置同步失败: " + repr(e))
+
+            # ---- 面板上点「藏起 / 叫回桌宠」----
+            if cfg.pop("_pettoggle", False):
+                cur = await pet_display()
+                if cur == "none":
+                    await set_pet_hidden(False, "（面板叫回）")
+                else:
+                    await set_pet_hidden(True, "（面板藏起）")
 
             # ---- 面板同步 ----
             now = time.monotonic()
@@ -1484,9 +1594,13 @@ def main():
     if "--rate" in args: overrides["rate"] = rate
     if "--no-keybubble" in args: overrides["keybubble"] = False
     if "--no-kbmouse" in args: overrides["kbmouse"] = False
+    if "--hide-start" in args: overrides["hidestart"] = True
+    if "--no-hide-start" in args: overrides["hidestart"] = False
     for i, a in enumerate(args):
         if a == "--kbsize" and i + 1 < len(args) and args[i + 1] in ("s", "m", "l"):
             overrides["kbsize"] = args[i + 1]
+        if a == "--hidekey" and i + 1 < len(args):
+            overrides["hidekey"] = args[i + 1].strip()
     min_balance = 1000
     respawn = "--respawn" in args
     quiet = respawn or "--quiet" in args  # 监督员/自我换血拉的，撞锁别弹窗烦人

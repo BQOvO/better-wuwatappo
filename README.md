@@ -153,7 +153,33 @@ KBDEBUG ... rgn=12/3456 fail=0 ... elev=True
 | 键帽大小 | 小 / 中 / 大 |
 | 鼠标左右键也冒 | 关掉就只认键盘 |
 | 刷点击速率 | 20 / 40 / 60 / 120 次每分钟 |
+| 开机隐藏桌宠 | 引擎启动后自动把猫藏起来，按 Tappo 里配的快捷键（默认 F9）叫回来 |
 | 试一下按键气泡 | 不敲键盘，直接演示一遍 |
+| 藏起 / 叫回桌宠 | 手动切换一次，跟按快捷键效果一样 |
+
+### 开机自动隐藏桌宠
+
+Tappo 自己只有「按快捷键切换隐藏」这一条路（设置页 →「隐藏桌宠」，快捷键输入框旁边那个开关），**没有「开机就自动藏起来」的选项**。这个功能是引擎补的：
+
+- 面板里打开「开机隐藏桌宠」→ 引擎每次启动（包括开机自启）都会把猫藏起来
+- 想叫出来：按 Tappo 的隐藏快捷键（默认 `F9`），或者点面板上的「藏起 / 叫回桌宠」
+- 实现方式不是硬改 DOM（那样 Vue 下次渲染会覆盖回来），而是**先读当前状态，确实需要变才发一次快捷键**，所以不会出现「本来就是隐藏的，又按一下给显示出来」这种切反
+
+快捷键可以自己配。Tappo 里改过隐藏键的话，在 `config.json` 里加一行：
+
+```json
+"hidekey": "F10"
+```
+
+支持 `F1`–`F16`、`Pause`、`ScrollLock`、`Insert`、`Home`。不认识的键名会退回 `F9`。
+
+想临时切换，命令行也能用：
+
+```bash
+python tappo_cdp.py --run --hide-start       # 这次启动就隐藏
+python tappo_cdp.py --run --no-hide-start    # 这次不隐藏，覆盖配置
+python tappo_cdp.py --run --hidekey F10      # 指定快捷键
+```
 
 设置存在 `%LOCALAPPDATA%\鸣潮宝箱助手CDP\config.json`，改完立即生效、重启不丢。
 
@@ -169,6 +195,8 @@ python tappo_cdp.py --run --no-farm   # 只自动开箱，不刷点击
 python tappo_cdp.py --run --rate 20   # 速率
 python tappo_cdp.py --run --no-keybubble --no-kbmouse
 python tappo_cdp.py --run --kbsize l
+python tappo_cdp.py --run --hide-start      # 启动就隐藏桌宠
+python tappo_cdp.py --run --hidekey F10     # 指定隐藏快捷键
 ```
 
 ---
